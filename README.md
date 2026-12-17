@@ -4,9 +4,9 @@ Backend API that helps travelers quickly find trusted doctors with transparent c
 
 > **Note:** This repository is a from-scratch reconstruction of the project, not recovered original source code.
 
-## Current Scope — Milestone 3: Doctor CRUD API
+## Current Scope — Milestone 4: Doctor Search & Discovery
 
-Milestones 1 and 2 remain intact, with the following additions:
+Milestones 1, 2 and 3 remain intact, with the following additions:
 
 - Modular FastAPI application structure
 - Environment-based configuration (`.env` / environment variables)
@@ -21,6 +21,7 @@ Milestones 1 and 2 remain intact, with the following additions:
   - `GET /doctors/{doctor_id}`
   - `PUT /doctors/{doctor_id}`
   - `DELETE /doctors/{doctor_id}`
+- Doctor search, filtering, sorting, and pagination on `GET /doctors`
 - Pytest test suite using isolated temporary SQLite databases
 
 ## Tech Stack
@@ -69,6 +70,7 @@ DoctorFinderAPI/
 │   ├── test_database.py
 │   ├── test_doctors.py
 │   ├── test_health.py
+│   ├── test_search.py
 │   └── test_security.py
 ├── .env.example
 ├── .gitignore
@@ -158,7 +160,7 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 - `GET /health` — returns service status and metadata.
 - `POST /doctors` — create a doctor (`201 Created`).
-- `GET /doctors` — list all doctors (`200 OK`).
+- `GET /doctors` — list, search, filter, sort, and paginate doctors (`200 OK`).
 - `GET /doctors/{doctor_id}` — get a doctor by ID (`200 OK`, `404` if missing).
 - `PUT /doctors/{doctor_id}` — replace a doctor's details (`200 OK`, `404` if missing).
 - `DELETE /doctors/{doctor_id}` — delete a doctor (`204 No Content`, `404` if missing).
@@ -204,6 +206,30 @@ Example doctor response:
 
 Invalid input returns `422` with the standard error shape. Missing doctors return `404`. Database transaction errors are rolled back and return a generic `500` error without exposing internal details.
 
+#### Search, filtering, sorting, and pagination
+
+`GET /doctors` accepts optional, combinable query parameters:
+
+| Parameter | Description |
+|-----------|-------------|
+| `name` | Case-insensitive partial match on `full_name`. `search` is accepted as an alias. |
+| `specialization` | Case-insensitive exact match on specialization. |
+| `city` | Case-insensitive exact match on city. |
+| `min_fee` / `max_fee` | Inclusive consultation fee range. `min_consultation_fee` / `max_consultation_fee` are accepted as aliases. |
+| `min_experience` | Minimum `years_of_experience` (inclusive). |
+| `sort_by` | `name`, `fee`, or `experience`. Defaults to ordering by `id`. |
+| `sort_order` | `asc` (default) or `desc`. `order` is accepted as an alias. |
+| `limit` | Page size, `1`–`100` (default `100`). |
+| `offset` | Number of records to skip, `>= 0` (default `0`). |
+
+All filters combine with `AND`. Results use the same `DoctorResponse` schema as other Doctor endpoints. LIKE wildcards in name searches are escaped, invalid query parameters return `422`, and results are deterministically ordered with `id` as a tie-breaker.
+
+Example:
+
+```text
+GET /doctors?name=ali&specialization=Cardiology&city=Lisbon&min_fee=50&max_fee=150&sort_by=fee&order=desc&limit=10&offset=0
+```
+
 Example health response:
 
 ```json
@@ -235,13 +261,13 @@ Unhandled errors are logged server-side and return a generic HTTP 500 response w
 python -m pytest -v
 ```
 
-The test suite covers the health endpoint, structured error responses (404, 422, 500), environment-based settings loading and validation, database engine/table/session lifecycle, persistence, database URL security hardening, and full Doctor CRUD behavior including validation and transaction rollback.
+The test suite covers the health endpoint, structured error responses (404, 422, 500), environment-based settings loading and validation, database engine/table/session lifecycle, persistence, database URL security hardening, full Doctor CRUD behavior including validation and transaction rollback, and Doctor search/filter/sort/pagination edge cases.
 
 ## Outstanding / Deferred
 
 - No database migrations (e.g., Alembic) yet; tables are created via `create_all`.
 - No authentication or authorization yet.
-- No doctor search/filtering or pagination yet.
 - No appointments feature yet.
+- Search/filter columns are not indexed yet; add database indexes as data volume grows.
 - No rate limiting, request IDs, or metrics yet.
 - `starlette.testclient` emits a deprecation warning suggesting `httpx2`; tests still pass with `httpx`.
