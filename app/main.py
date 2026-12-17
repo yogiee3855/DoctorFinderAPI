@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.routes import health
+from app.api.routes import doctors, health
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db import (
@@ -92,6 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return _error_response(500, "Internal server error", request.url.path)
 
     app.include_router(health.router)
+    app.include_router(doctors.router)
     logger.debug("Application configured with settings: %s", settings.model_dump())
     return app
 

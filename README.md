@@ -4,9 +4,9 @@ Backend API that helps travelers quickly find trusted doctors with transparent c
 
 > **Note:** This repository is a from-scratch reconstruction of the project, not recovered original source code.
 
-## Current Scope — Milestone 2: Database Foundation
+## Current Scope — Milestone 3: Doctor CRUD API
 
-Milestone 1 (Backend Foundation) remains intact, with the following additions:
+Milestones 1 and 2 remain intact, with the following additions:
 
 - Modular FastAPI application structure
 - Environment-based configuration (`.env` / environment variables)
@@ -14,7 +14,13 @@ Milestone 1 (Backend Foundation) remains intact, with the following additions:
 - Health-check endpoint with consistent JSON error responses
 - SQLAlchemy 2.x declarative base, engine, and session management
 - SQLite database initialization through the FastAPI lifespan
-- `Doctor` SQLAlchemy model (no CRUD endpoints yet)
+- `Doctor` SQLAlchemy model
+- Doctor CRUD endpoints with Pydantic request/response validation:
+  - `POST /doctors`
+  - `GET /doctors`
+  - `GET /doctors/{doctor_id}`
+  - `PUT /doctors/{doctor_id}`
+  - `DELETE /doctors/{doctor_id}`
 - Pytest test suite using isolated temporary SQLite databases
 
 ## Tech Stack
@@ -38,6 +44,7 @@ DoctorFinderAPI/
 │   │   ├── __init__.py
 │   │   └── routes/
 │   │       ├── __init__.py
+│   │       ├── doctors.py   # Doctor CRUD endpoints
 │   │       └── health.py    # GET /health
 │   ├── core/
 │   │   ├── __init__.py
@@ -48,15 +55,21 @@ DoctorFinderAPI/
 │   │   ├── base.py          # Declarative Base and naming conventions
 │   │   ├── engine.py        # Engine and session factory management
 │   │   ├── init.py          # Table initialization helper
-│   │   └── session.py       # get_db request-scoped session dependency
-│   └── models/
+│   │   ├── session.py       # get_db request-scoped session dependency
+│   │   └── url.py           # Database URL validation and masking
+│   ├── models/
+│   │   ├── __init__.py
+│   │   └── doctor.py        # Doctor SQLAlchemy model
+│   └── schemas/
 │       ├── __init__.py
-│       └── doctor.py        # Doctor SQLAlchemy model
+│       └── doctor.py        # Doctor request/response schemas
 ├── tests/
 │   ├── __init__.py
 │   ├── conftest.py
 │   ├── test_database.py
-│   └── test_health.py
+│   ├── test_doctors.py
+│   ├── test_health.py
+│   └── test_security.py
 ├── .env.example
 ├── .gitignore
 ├── README.md
@@ -144,8 +157,52 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ### Endpoints
 
 - `GET /health` — returns service status and metadata.
+- `POST /doctors` — create a doctor (`201 Created`).
+- `GET /doctors` — list all doctors (`200 OK`).
+- `GET /doctors/{doctor_id}` — get a doctor by ID (`200 OK`, `404` if missing).
+- `PUT /doctors/{doctor_id}` — replace a doctor's details (`200 OK`, `404` if missing).
+- `DELETE /doctors/{doctor_id}` — delete a doctor (`204 No Content`, `404` if missing).
 - `GET /docs` — Swagger UI.
 - `GET /redoc` — ReDoc UI.
+
+#### Doctor payload
+
+`POST /doctors` and `PUT /doctors/{doctor_id}` accept:
+
+```json
+{
+  "full_name": "Dr. Jane Doe",
+  "specialization": "Cardiology",
+  "clinic_name": "City Heart Clinic",
+  "city": "Lisbon",
+  "consultation_fee": "120.50",
+  "years_of_experience": 12
+}
+```
+
+Validation rules:
+
+- String fields are trimmed and must be non-empty within their column limits.
+- `consultation_fee` must be a non-negative decimal with at most 10 digits and 2 decimal places.
+- `years_of_experience` must be an integer between `0` and `100`.
+- Unknown fields are rejected with `422`.
+
+Example doctor response:
+
+```json
+{
+  "id": 1,
+  "full_name": "Dr. Jane Doe",
+  "specialization": "Cardiology",
+  "clinic_name": "City Heart Clinic",
+  "city": "Lisbon",
+  "consultation_fee": "120.50",
+  "years_of_experience": 12,
+  "created_at": "2026-01-01T12:00:00"
+}
+```
+
+Invalid input returns `422` with the standard error shape. Missing doctors return `404`. Database transaction errors are rolled back and return a generic `500` error without exposing internal details.
 
 Example health response:
 
@@ -178,12 +235,13 @@ Unhandled errors are logged server-side and return a generic HTTP 500 response w
 python -m pytest -v
 ```
 
-The test suite covers the health endpoint, structured error responses (404, 422, 500), environment-based settings loading and validation, engine creation, table initialization, doctor insertion/retrieval, persistence after reconnecting, session management/dependency injection, and lifespan initialization/shutdown disposal.
+The test suite covers the health endpoint, structured error responses (404, 422, 500), environment-based settings loading and validation, database engine/table/session lifecycle, persistence, database URL security hardening, and full Doctor CRUD behavior including validation and transaction rollback.
 
 ## Outstanding / Deferred
 
 - No database migrations (e.g., Alembic) yet; tables are created via `create_all`.
-- No doctor CRUD endpoints yet.
 - No authentication or authorization yet.
+- No doctor search/filtering or pagination yet.
+- No appointments feature yet.
 - No rate limiting, request IDs, or metrics yet.
 - `starlette.testclient` emits a deprecation warning suggesting `httpx2`; tests still pass with `httpx`.
