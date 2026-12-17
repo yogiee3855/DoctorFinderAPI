@@ -11,6 +11,13 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.routes import health
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
+from app.db import (
+    create_database_engine,
+    create_session_factory,
+    dispose_engine,
+    init_db,
+    mask_database_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,16 +40,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings)
 
+    engine = create_database_engine(settings.database_url, echo=settings.database_echo)
+    session_factory = create_session_factory(engine)
+
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.info(
             "Starting %s v%s in %s environment",
             settings.app_name,
             settings.app_version,
             settings.environment,
         )
-        yield
-        logger.info("Shutting down %s", settings.app_name)
+        try:
+            init_db(app.state.engine)
+            logger.info(
+                "Database initialized at %s",
+                mask_database_url(settings.database_url),
+            )
+            yield
+        finally:
+            dispose_engine(app.state.engine)
+            logger.info("Database connections disposed")
+            logger.info("Shutting down %s", settings.app_name)
 
     app = FastAPI(
         title=settings.app_name,
@@ -51,6 +70,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    app.state.engine = engine
+    app.state.session_factory = session_factory
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
