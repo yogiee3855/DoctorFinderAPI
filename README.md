@@ -4,9 +4,9 @@ Backend API that helps travelers quickly find trusted doctors with transparent c
 
 > **Note:** This repository is a from-scratch reconstruction of the project, not recovered original source code.
 
-## Current Scope — Milestone 4: Doctor Search & Discovery
+## Current Scope — Milestone 5: Doctor Profiles
 
-Milestones 1, 2 and 3 remain intact, with the following additions:
+Milestones 1–4 remain intact, with the following additions:
 
 - Modular FastAPI application structure
 - Environment-based configuration (`.env` / environment variables)
@@ -14,7 +14,7 @@ Milestones 1, 2 and 3 remain intact, with the following additions:
 - Health-check endpoint with consistent JSON error responses
 - SQLAlchemy 2.x declarative base, engine, and session management
 - SQLite database initialization through the FastAPI lifespan
-- `Doctor` SQLAlchemy model
+- `Doctor` SQLAlchemy model with clinic/contact/profile fields
 - Doctor CRUD endpoints with Pydantic request/response validation:
   - `POST /doctors`
   - `GET /doctors`
@@ -22,6 +22,7 @@ Milestones 1, 2 and 3 remain intact, with the following additions:
   - `PUT /doctors/{doctor_id}`
   - `DELETE /doctors/{doctor_id}`
 - Doctor search, filtering, sorting, and pagination on `GET /doctors`
+- Detailed doctor profiles at `GET /doctors/{doctor_id}/profile`
 - Pytest test suite using isolated temporary SQLite databases
 
 ## Tech Stack
@@ -31,6 +32,7 @@ Milestones 1, 2 and 3 remain intact, with the following additions:
 - Uvicorn
 - Pydantic / pydantic-settings
 - SQLAlchemy 2.x
+- Alembic
 - SQLite
 - Pytest + HTTPX (tests)
 
@@ -55,7 +57,8 @@ DoctorFinderAPI/
 │   │   ├── __init__.py
 │   │   ├── base.py          # Declarative Base and naming conventions
 │   │   ├── engine.py        # Engine and session factory management
-│   │   ├── init.py          # Table initialization helper
+│   │   ├── init.py          # Startup migration runner
+│   │   ├── migrations.py    # Programmatic Alembic upgrade/downgrade helpers
 │   │   ├── session.py       # get_db request-scoped session dependency
 │   │   └── url.py           # Database URL validation and masking
 │   ├── models/
@@ -70,8 +73,16 @@ DoctorFinderAPI/
 │   ├── test_database.py
 │   ├── test_doctors.py
 │   ├── test_health.py
+│   ├── test_migrations.py
+│   ├── test_profiles.py
 │   ├── test_search.py
 │   └── test_security.py
+├── alembic/
+│   ├── env.py
+│   ├── script.py.mako
+│   └── versions/
+│       └── 0001_m5_doctor_profile_columns.py
+├── alembic.ini
 ├── .env.example
 ├── .gitignore
 ├── README.md
@@ -134,13 +145,47 @@ Database setup is modular and kept separate from API routes:
 
 - `app/db/base.py` defines the SQLAlchemy 2.x declarative `Base`.
 - `app/db/engine.py` creates the engine and session factory and disposes the engine.
-- `app/db/init.py` creates tables from registered models (`Doctor` is registered via `app/models/__init__.py`).
+- `app/db/migrations.py` builds Alembic configuration from the existing models/`DATABASE_URL` and runs upgrades/downgrades.
+- `app/db/init.py` runs `alembic upgrade head` during lifespan startup so the app never serves an outdated schema.
 - `app/db/session.py` provides the `get_db` FastAPI dependency, which yields a `Session` and closes it after the request.
-- `app/main.py` creates the engine/session factory, initializes tables during lifespan startup, and disposes connections during shutdown.
+- `app/main.py` creates the engine/session factory, applies migrations during lifespan startup, and disposes connections during shutdown.
 
-The `doctors` table is created automatically on application startup for local SQLite. Its columns are:
+Alembic target metadata comes from `app.db.base.Base` with all models registered via `app/models/__init__.py`. `alembic/env.py` reads `DATABASE_URL` through the existing settings when `sqlalchemy.url` is not explicitly set in `alembic.ini`.
 
-`id`, `full_name`, `specialization`, `clinic_name`, `city`, `consultation_fee`, `years_of_experience`, `created_at`.
+The `doctors` table schema is:
+
+`id`, `full_name`, `specialization`, `clinic_name`, `city`, `consultation_fee`, `years_of_experience`, `clinic_address`, `clinic_phone`, `clinic_email`, `clinic_website`, `biography`, `languages`, `created_at`.
+
+### Database migrations
+
+Run migrations explicitly from the project root:
+
+```powershell
+# Apply all migrations (fresh database, or upgrade an existing M4 database in place)
+alembic upgrade head
+
+# Show current revision
+alembic current
+
+# Roll back the M5 profile-columns migration (drops profile data; back up first)
+alembic downgrade -1
+
+# Roll back all migrations to the M4 schema
+alembic downgrade base
+
+# Re-apply after downgrade
+alembic upgrade head
+```
+
+macOS/Linux use the same commands. `DATABASE_URL` from the environment or `.env` is used automatically by Alembic. For programmatic use, `app.db.create_alembic_config(database_url)` accepts an explicit URL.
+
+Migration behavior:
+
+- **Fresh database:** `alembic upgrade head` creates the complete M5 `doctors` table (and `alembic_version`).
+- **Existing M4 database:** `alembic upgrade head` adds the six nullable profile columns in place without deleting doctor rows; existing records receive `NULL` for the new fields.
+- **Repeated execution:** `alembic upgrade head` is idempotent.
+- **Startup safety:** application startup also runs `alembic upgrade head`; migration failures abort startup rather than silently serving an outdated schema.
+- **Downgrade:** removes the six profile columns while preserving the M4 columns and existing doctor records. Back up data before downgrading because profile values in those columns are lost.
 
 For tests, each test uses its own temporary SQLite database file via pytest's `tmp_path` fixture.
 
@@ -162,7 +207,8 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 - `POST /doctors` — create a doctor (`201 Created`).
 - `GET /doctors` — list, search, filter, sort, and paginate doctors (`200 OK`).
 - `GET /doctors/{doctor_id}` — get a doctor by ID (`200 OK`, `404` if missing).
-- `PUT /doctors/{doctor_id}` — replace a doctor's details (`200 OK`, `404` if missing).
+- `GET /doctors/{doctor_id}/profile` — get a doctor's complete profile including clinic and contact details (`200 OK`, `404` if missing).
+- `PUT /doctors/{doctor_id}` — update a doctor's details (`200 OK`, `404` if missing).
 - `DELETE /doctors/{doctor_id}` — delete a doctor (`204 No Content`, `404` if missing).
 - `GET /docs` — Swagger UI.
 - `GET /redoc` — ReDoc UI.
@@ -178,15 +224,25 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
   "clinic_name": "City Heart Clinic",
   "city": "Lisbon",
   "consultation_fee": "120.50",
-  "years_of_experience": 12
+  "years_of_experience": 12,
+  "clinic_address": "123 Main Street, Lisbon",
+  "clinic_phone": "+351 21 123 4567",
+  "clinic_email": "clinic@example.com",
+  "clinic_website": "https://example.com/clinic",
+  "biography": "Board-certified cardiologist focused on preventive care.",
+  "languages": "English, Portuguese"
 }
 ```
 
-Validation rules:
+The profile fields are optional for backward compatibility. Blank optional values are normalized to `null`. Validation rules:
 
 - String fields are trimmed and must be non-empty within their column limits.
 - `consultation_fee` must be a non-negative decimal with at most 10 digits and 2 decimal places.
 - `years_of_experience` must be an integer between `0` and `100`.
+- `clinic_phone` must contain only common phone characters (`0-9`, `+`, `-`, `(`, `)`, `.`, spaces) and be 5–32 characters.
+- `clinic_email` must be a valid email address.
+- `clinic_website` must be a valid `http` or `https` URL.
+- `clinic_address` is limited to 255 characters, `biography` to 5000, and `languages` to 255.
 - Unknown fields are rejected with `422`.
 
 Example doctor response:
@@ -200,9 +256,17 @@ Example doctor response:
   "city": "Lisbon",
   "consultation_fee": "120.50",
   "years_of_experience": 12,
+  "clinic_address": "123 Main Street, Lisbon",
+  "clinic_phone": "+351 21 123 4567",
+  "clinic_email": "clinic@example.com",
+  "clinic_website": "https://example.com/clinic",
+  "biography": "Board-certified cardiologist focused on preventive care.",
+  "languages": "English, Portuguese",
   "created_at": "2026-01-01T12:00:00"
 }
 ```
+
+`GET /doctors/{doctor_id}/profile` returns the same complete profile schema and `404` when the doctor does not exist.
 
 Invalid input returns `422` with the standard error shape. Missing doctors return `404`. Database transaction errors are rolled back and return a generic `500` error without exposing internal details.
 
@@ -261,11 +325,11 @@ Unhandled errors are logged server-side and return a generic HTTP 500 response w
 python -m pytest -v
 ```
 
-The test suite covers the health endpoint, structured error responses (404, 422, 500), environment-based settings loading and validation, database engine/table/session lifecycle, persistence, database URL security hardening, full Doctor CRUD behavior including validation and transaction rollback, and Doctor search/filter/sort/pagination edge cases.
+The test suite covers the health endpoint, structured error responses (404, 422, 500), environment-based settings loading and validation, database engine/table/session lifecycle, persistence, database URL security hardening, full Doctor CRUD behavior including validation and transaction rollback, Doctor search/filter/sort/pagination edge cases, Doctor profile retrieval/validation, and Alembic migration upgrade/downgrade/fresh-database/existing-M4-record preservation.
 
 ## Outstanding / Deferred
 
-- No database migrations (e.g., Alembic) yet; tables are created via `create_all`.
+- Future schema changes require new Alembic revisions (`alembic revision --autogenerate -m "..."`); only the initial M5 revision exists.
 - No authentication or authorization yet.
 - No appointments feature yet.
 - Search/filter columns are not indexed yet; add database indexes as data volume grows.

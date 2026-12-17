@@ -10,6 +10,7 @@ from app.db import get_db
 from app.models import Doctor
 from app.schemas.doctor import (
     DoctorCreate,
+    DoctorProfileResponse,
     DoctorResponse,
     DoctorSearchParams,
     DoctorUpdate,
@@ -142,6 +143,15 @@ def get_doctor(doctor_id: int, db: Session = Depends(get_db)) -> Doctor:
     return _get_doctor_or_404(db, doctor_id)
 
 
+@router.get(
+    "/{doctor_id}/profile",
+    response_model=DoctorProfileResponse,
+    summary="Get a doctor profile by ID",
+)
+def get_doctor_profile(doctor_id: int, db: Session = Depends(get_db)) -> Doctor:
+    return _get_doctor_or_404(db, doctor_id)
+
+
 @router.put(
     "/{doctor_id}",
     response_model=DoctorResponse,
@@ -154,7 +164,7 @@ def update_doctor(
 ) -> Doctor:
     doctor = _get_doctor_or_404(db, doctor_id)
 
-    for field_name, value in payload.model_dump().items():
+    for field_name, value in payload.model_dump(exclude_unset=True).items():
         setattr(doctor, field_name, value)
 
     _save_or_raise(db, doctor, "update")

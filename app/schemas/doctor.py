@@ -1,8 +1,13 @@
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+_EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_PHONE_PATTERN = re.compile(r"^[0-9+()\-.\s]{5,32}$")
 
 SortField = Literal["name", "fee", "experience"]
 SortOrder = Literal["asc", "desc"]
@@ -30,6 +35,53 @@ class DoctorBase(BaseModel):
         allow_inf_nan=False,
     )
     years_of_experience: int = Field(ge=0, le=100)
+    clinic_address: str | None = Field(default=None, max_length=255)
+    clinic_phone: str | None = Field(default=None, max_length=32)
+    clinic_email: str | None = Field(default=None, max_length=255)
+    clinic_website: str | None = Field(default=None, max_length=255)
+    biography: str | None = Field(default=None, max_length=5000)
+    languages: str | None = Field(default=None, max_length=255)
+
+    @field_validator(
+        "clinic_address",
+        "clinic_phone",
+        "clinic_email",
+        "clinic_website",
+        "biography",
+        "languages",
+        mode="before",
+    )
+    @classmethod
+    def normalize_blank_profile_fields(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.strip()
+            if value == "":
+                return None
+        return value
+
+    @field_validator("clinic_phone")
+    @classmethod
+    def validate_clinic_phone(cls, value: str | None) -> str | None:
+        if value is not None and not _PHONE_PATTERN.match(value):
+            raise ValueError("clinic_phone must contain a valid phone number")
+        return value
+
+    @field_validator("clinic_email")
+    @classmethod
+    def validate_clinic_email(cls, value: str | None) -> str | None:
+        if value is not None and not _EMAIL_PATTERN.match(value):
+            raise ValueError("clinic_email must be a valid email address")
+        return value
+
+    @field_validator("clinic_website")
+    @classmethod
+    def validate_clinic_website(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = urlparse(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("clinic_website must be a valid http(s) URL")
+        return value
 
 
 class DoctorCreate(DoctorBase):
@@ -50,7 +102,17 @@ class DoctorResponse(BaseModel):
     city: str
     consultation_fee: Decimal
     years_of_experience: int
+    clinic_address: str | None = None
+    clinic_phone: str | None = None
+    clinic_email: str | None = None
+    clinic_website: str | None = None
+    biography: str | None = None
+    languages: str | None = None
     created_at: datetime
+
+
+class DoctorProfileResponse(DoctorResponse):
+    """Complete doctor profile including clinic and contact information."""
 
 
 class DoctorSearchParams(BaseModel):

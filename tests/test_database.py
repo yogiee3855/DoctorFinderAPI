@@ -29,6 +29,12 @@ EXPECTED_COLUMNS = {
     "city",
     "consultation_fee",
     "years_of_experience",
+    "clinic_address",
+    "clinic_phone",
+    "clinic_email",
+    "clinic_website",
+    "biography",
+    "languages",
     "created_at",
 }
 
