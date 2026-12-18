@@ -8,9 +8,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.routes import doctors, health
-from app.core.config import Settings, get_settings
+from app.api.routes import auth, doctors, health, users
+from app.core.config import (
+    Settings,
+    get_settings,
+    validate_runtime_jwt_configuration,
+)
 from app.core.logging import configure_logging
+from app.core.rate_limit import InMemoryRateLimiter
 from app.db import (
     create_database_engine,
     create_session_factory,
@@ -22,7 +27,30 @@ from app.db import (
 logger = logging.getLogger(__name__)
 
 
-def _error_response(status_code: int, message: str, path: str, details: object | None = None) -> JSONResponse:
+_SAFE_VALIDATION_ERROR_KEYS = ("type", "loc", "msg")
+
+
+def _sanitize_validation_errors(errors: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Strip submitted request values from validation error details."""
+    sanitized: list[dict[str, object]] = []
+    for error in errors:
+        sanitized.append(
+            {
+                key: error[key]
+                for key in _SAFE_VALIDATION_ERROR_KEYS
+                if key in error
+            }
+        )
+    return sanitized
+
+
+def _error_response(
+    status_code: int,
+    message: str,
+    path: str,
+    details: object | None = None,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
     payload: dict[str, object] = {
         "error": {
             "code": status_code,
@@ -32,12 +60,13 @@ def _error_response(status_code: int, message: str, path: str, details: object |
     }
     if details is not None:
         payload["error"]["details"] = details  # type: ignore[index]
-    return JSONResponse(status_code=status_code, content=payload)
+    return JSONResponse(status_code=status_code, content=payload, headers=headers)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the FastAPI application."""
     settings = settings or get_settings()
+    validate_runtime_jwt_configuration(settings)
     configure_logging(settings)
 
     engine = create_database_engine(settings.database_url, echo=settings.database_echo)
@@ -72,10 +101,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.engine = engine
     app.state.session_factory = session_factory
+    app.state.auth_rate_limiter = InMemoryRateLimiter(
+        max_requests=settings.auth_rate_limit_max_requests,
+        window_seconds=settings.auth_rate_limit_window_seconds,
+    )
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-        return _error_response(exc.status_code, str(exc.detail), request.url.path)
+        return _error_response(
+            exc.status_code,
+            str(exc.detail),
+            request.url.path,
+            headers=exc.headers,
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -83,7 +121,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=422,
             message="Request validation failed",
             path=request.url.path,
-            details=jsonable_encoder(exc.errors()),
+            details=jsonable_encoder(_sanitize_validation_errors(exc.errors())),
         )
 
     @app.exception_handler(Exception)
@@ -93,6 +131,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(doctors.router)
+    app.include_router(auth.router)
+    app.include_router(users.router)
+    app.include_router(users.auth_profile_router)
     logger.debug("Application configured with settings: %s", settings.model_dump())
     return app
 

@@ -73,6 +73,11 @@ def test_validation_error_shape(settings):
 def test_settings_read_from_environment(monkeypatch, env_name, env_value, attribute, expected):
     from app.core.config import Settings
 
+    if env_name == "ENVIRONMENT" and env_value.upper() in {"PRODUCTION", "STAGING"}:
+        monkeypatch.setenv(
+            "JWT_SECRET_KEY",
+            "test-environment-secret-value-0123456789abcdef",
+        )
     monkeypatch.setenv(env_name, env_value)
     settings = Settings(_env_file=None)
 

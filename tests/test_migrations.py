@@ -33,6 +33,22 @@ PROFILE_COLUMNS = {
     "biography",
     "languages",
 }
+USER_COLUMNS = {
+    "id",
+    "email",
+    "full_name",
+    "hashed_password",
+    "role",
+    "created_at",
+}
+REFRESH_TOKEN_COLUMNS = {
+    "id",
+    "jti",
+    "user_id",
+    "expires_at",
+    "revoked_at",
+    "created_at",
+}
 
 
 def create_m4_database(path) -> None:
@@ -70,8 +86,20 @@ def test_upgrade_m4_database_adds_profile_columns_and_preserves_doctors(tmp_path
     try:
         upgrade_database(engine)
 
-        columns = {column["name"] for column in inspect(engine).get_columns("doctors")}
+        inspector = inspect(engine)
+        assert "users" in inspector.get_table_names()
+        assert "refresh_tokens" in inspector.get_table_names()
+        columns = {column["name"] for column in inspector.get_columns("doctors")}
         assert columns == M4_COLUMNS | PROFILE_COLUMNS
+        user_columns = {
+            column["name"] for column in inspector.get_columns("users")
+        }
+        assert user_columns == USER_COLUMNS
+        refresh_token_columns = {
+            column["name"]
+            for column in inspector.get_columns("refresh_tokens")
+        }
+        assert refresh_token_columns == REFRESH_TOKEN_COLUMNS
 
         session_factory = create_session_factory(engine)
         with session_factory() as session:
@@ -99,9 +127,20 @@ def test_fresh_database_upgrade_creates_complete_m5_schema(tmp_path):
 
         inspector = inspect(engine)
         assert "doctors" in inspector.get_table_names()
+        assert "users" in inspector.get_table_names()
+        assert "refresh_tokens" in inspector.get_table_names()
         assert "alembic_version" in inspector.get_table_names()
         columns = {column["name"] for column in inspector.get_columns("doctors")}
         assert columns == M4_COLUMNS | PROFILE_COLUMNS
+        user_columns = {
+            column["name"] for column in inspector.get_columns("users")
+        }
+        assert user_columns == USER_COLUMNS
+        refresh_token_columns = {
+            column["name"]
+            for column in inspector.get_columns("refresh_tokens")
+        }
+        assert refresh_token_columns == REFRESH_TOKEN_COLUMNS
 
         session_factory = create_session_factory(engine)
         with session_factory() as session:
@@ -151,6 +190,9 @@ def test_downgrade_removes_profile_columns_and_preserves_records(tmp_path):
         upgrade_database(engine)
         downgrade_database(engine, "base")
 
+        table_names = inspect(engine).get_table_names()
+        assert "users" not in table_names
+        assert "refresh_tokens" not in table_names
         columns = {column["name"] for column in inspect(engine).get_columns("doctors")}
         assert columns == M4_COLUMNS
 
@@ -161,6 +203,9 @@ def test_downgrade_removes_profile_columns_and_preserves_records(tmp_path):
         assert rows == [("Dr. Existing", "Cardiology", "Lisbon")]
 
         upgrade_database(engine)
+        upgraded_tables = inspect(engine).get_table_names()
+        assert "users" in upgraded_tables
+        assert "refresh_tokens" in upgraded_tables
         columns = {column["name"] for column in inspect(engine).get_columns("doctors")}
         assert columns == M4_COLUMNS | PROFILE_COLUMNS
     finally:
@@ -176,10 +221,15 @@ def test_fresh_database_downgrade_and_upgrade_round_trip(tmp_path):
         upgrade_database(engine)
         downgrade_database(engine, "base")
 
+        assert "users" not in inspect(engine).get_table_names()
+        assert "refresh_tokens" not in inspect(engine).get_table_names()
         columns = {column["name"] for column in inspect(engine).get_columns("doctors")}
         assert columns == M4_COLUMNS
 
         upgrade_database(engine)
+        upgraded_tables = inspect(engine).get_table_names()
+        assert "users" in upgraded_tables
+        assert "refresh_tokens" in upgraded_tables
         columns = {column["name"] for column in inspect(engine).get_columns("doctors")}
         assert columns == M4_COLUMNS | PROFILE_COLUMNS
     finally:
@@ -212,6 +262,9 @@ def test_application_startup_upgrades_m4_database_before_serving_requests(tmp_pa
     app = create_app(settings)
 
     with TestClient(app) as client:
+        startup_tables = inspect(app.state.engine).get_table_names()
+        assert "users" in startup_tables
+        assert "refresh_tokens" in startup_tables
         columns = {
             column["name"] for column in inspect(app.state.engine).get_columns("doctors")
         }
